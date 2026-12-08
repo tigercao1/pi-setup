@@ -73,7 +73,9 @@ class AgentDirCase(unittest.TestCase):
         self.dir = os.path.join(self.tmp, "agent")
         os.makedirs(self.dir)
         for name in ("settings.json", "settings.base.json"):
-            shutil.copy(os.path.join(AGENT, name), os.path.join(self.dir, name))
+            data = read(os.path.join(AGENT, name))
+            data.update(defaultModel=SONNET, defaultProvider=GW)
+            write(os.path.join(self.dir, name), data)
         self.models = os.path.join(self.dir, "models.json")
         write(self.models, DESIGN)
         os.chmod(self.models, 0o600)
@@ -229,6 +231,66 @@ class CheckTest(AgentDirCase):
         self.assertNotEqual(out.returncode, 0)
 
 
+class BridgeIdsTest(AgentDirCase):
+    def setUp(self):
+        super().setUp()
+        root = os.path.join(self.dir, "npm", "node_modules", "pi-claude-bridge")
+        os.makedirs(os.path.join(root, "src"))
+        write(os.path.join(root, "package.json"), {"name": "pi-claude-bridge", "pi": {"extensions": ["./src/index.ts"]}})
+        self.entry = os.path.join(root, "src", "index.ts")
+        open(self.entry, "w").close()
+        stub_dir = os.path.join(self.tmp, "stub-bin")
+        os.makedirs(stub_dir)
+        self.argv_log = os.path.join(self.tmp, "pi-argv.txt")
+        stub = os.path.join(stub_dir, "pi")
+        with open(stub, "w") as fh:
+            fh.write(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{self.argv_log}'\n"
+                     "printf 'provider       model              context\\n'\n"
+                     "printf 'claude-bridge  claude-opus-5-5    1M\\n'\n"
+                     "printf 'claude-bridge  claude-haiku-5-5   1M\\n'\n")
+        os.chmod(stub, 0o755)
+        self.env["PATH"] = f"{stub_dir}{os.pathsep}{self.env['PATH']}"
+        data = read(self.models)
+        data["aliases"]["haiku"] = {"model": "claude-haiku-5-5", "provider": "claude-bridge"}
+        write(self.models, data)
+
+    def test_check_accepts_bridge_ids_listed_by_pi_with_the_bridge_loaded(self):
+        out = self.run_cli("check")
+        self.assertEqual(out.returncode, 0, out.stdout)
+        self.assertIn("ok    alias haiku: claude-bridge claude-haiku-5-5 is in pi --list-models claude-bridge", out.stdout)
+        argv = text(self.argv_log).split("\n")
+        self.assertIn("--no-extensions", argv)
+        self.assertEqual(argv[argv.index("-e") + 1], self.entry)
+
+    def test_check_fails_an_unlisted_bridge_id(self):
+        data = read(self.models)
+        data["aliases"]["haiku"]["model"] = "claude-haiku-9"
+        write(self.models, data)
+        out = self.run_cli("check")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FAIL  alias haiku: claude-bridge claude-haiku-9 is not in pi --list-models claude-bridge", out.stdout)
+
+    def test_check_fails_when_the_bridge_is_not_installed(self):
+        shutil.rmtree(os.path.join(self.dir, "npm"))
+        out = self.run_cli("check")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("FAIL  alias haiku: claude-bridge lists no models", out.stdout)
+
+    def test_set_alias_accepts_a_bridge_id_and_refuses_an_unknown_one(self):
+        out = self.run_cli("set-alias", "opus", "claude-opus-5-5", "--provider", "claude-bridge")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(read(self.models)["aliases"]["opus"], {"model": "claude-opus-5-5", "provider": "claude-bridge"})
+        out = self.run_cli("set-alias", "opus", "claude-opus-9", "--provider", "claude-bridge")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not a claude-bridge model in pi --list-models claude-bridge", out.stderr)
+
+    def test_model_args_load_the_bridge_only_for_bridge_models(self):
+        pm = load_module("pi_models_bridge", os.path.join(BIN, "pi_models.py"))
+        self.assertEqual(pm.pi_model_args("claude-haiku-5-5", "claude-bridge", self.dir),
+                         ["--provider", "claude-bridge", "--model", "claude-haiku-5-5", "-e", self.entry])
+        self.assertEqual(pm.pi_model_args(GPT, GW, self.dir), ["--provider", GW, "--model", GPT])
+
+
 class PersonaReadersTest(AgentDirCase):
     def setUp(self):
         super().setUp()
@@ -248,8 +310,8 @@ class PersonaReadersTest(AgentDirCase):
         data["personas"]["code-review"] = "gpt5"
         data["personas"]["gate-approval-second"] = "sonnet"
         write(self.models, data)
-        out = self.module_value(GATE, "m.PRIMARY_MODEL, m.OPUS_MODEL, m.lane_model('approval-opus')")
-        self.assertEqual(out.stdout.strip(), f"openai/gpt-5 {SONNET} {SONNET}", out.stderr)
+        out = self.module_value(GATE, "m.PRIMARY_MODEL, m.OPUS_MODEL, m.lane_model('approval-opus'), m.lane_provider('approval-opus')")
+        self.assertEqual(out.stdout.strip(), f"openai/gpt-5 {SONNET} {SONNET} {GW}", out.stderr)
         self.assertEqual(out.stderr, "")
 
     @unittest.skipUnless(os.path.isfile(GATE), f"no gate engine at {GATE}; set PI_LAYER_DIR")
@@ -262,6 +324,8 @@ class PersonaReadersTest(AgentDirCase):
     def test_skim_test_model_comes_from_its_persona(self):
         out = self.module_value(SKIM, "m.MODEL")
         self.assertEqual(out.stdout.strip(), f"{GW}/{HAIKU}", out.stderr)
+        out = self.module_value(SKIM, "' '.join(m.MODEL_ARGS)")
+        self.assertEqual(out.stdout.strip(), f"--provider {GW} --model {HAIKU}", out.stderr)
         data = read(self.models)
         data["personas"]["skim-test"] = "sonnet"
         write(self.models, data)

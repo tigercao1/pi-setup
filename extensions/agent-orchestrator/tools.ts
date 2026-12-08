@@ -23,7 +23,7 @@ import {
 import { activityLabel, readActivity } from "./digest.ts";
 import { answerBlock } from "./answer.ts";
 import { appendTrialLog, leadTrialArm, type TrialArm } from "./trial.ts";
-import { takeModelsWarning } from "./personas.ts";
+import { providerForModel, takeModelsWarning } from "./personas.ts";
 import { routeUnprofiled, type SpawnRouting } from "./route.ts";
 import {
 	allProfiles,
@@ -759,7 +759,7 @@ export function registerTools(pi: ExtensionAPI, rt: Runtime): void {
 				cwd: rt.cwd,
 				env: spawnEnv({}),
 				model: model ?? verifier.model,
-				provider: provider ?? verifier.provider,
+				provider: provider ?? (model ? providerForModel(model) : verifier.provider),
 				thinkingLevel: verifier.thinkingLevel,
 				timeoutMs: Math.min(Math.max(timeoutSeconds ?? 180, 20), 600) * 1000,
 			});

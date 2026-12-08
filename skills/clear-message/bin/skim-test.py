@@ -23,23 +23,40 @@ import re
 import subprocess
 import sys
 
-FALLBACK_MODEL = "vercel-ai-gateway/anthropic/claude-haiku-5.5"
+FALLBACK_REF = ("anthropic/claude-haiku-5.5", "vercel-ai-gateway")
 PI_MODELS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "bin", "pi_models.py")
 
 
-def persona_model(persona, fallback):
+def load_pi_models():
     try:
         spec = importlib.util.spec_from_file_location("pi_models", PI_MODELS)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        ref = mod.persona_ref(persona)
+        return mod
     except Exception as exc:
-        print(f"warning: persona models unavailable ({exc}); using {fallback}", file=sys.stderr)
+        print(f"warning: persona models unavailable ({exc}); using {FALLBACK_REF[1]}/{FALLBACK_REF[0]}", file=sys.stderr)
+        return None
+
+
+def persona_ref(pm, persona, fallback):
+    try:
+        ref = pm.persona_ref(persona) if pm else None
+    except Exception as exc:
+        print(f"warning: persona {persona} unreadable ({exc}); using {fallback[1]}/{fallback[0]}", file=sys.stderr)
         return fallback
-    return f"{ref[1]}/{ref[0]}" if ref else fallback
+    return tuple(ref) if ref else fallback
 
 
-MODEL = persona_model("skim-test", FALLBACK_MODEL)
+def pi_model_args(pm, model, provider):
+    if pm and hasattr(pm, "pi_model_args"):
+        return pm.pi_model_args(model, provider)
+    return ["--provider", provider, "--model", model]
+
+
+_PM = load_pi_models()
+SKIM_MODEL, SKIM_PROVIDER = persona_ref(_PM, "skim-test", FALLBACK_REF)
+MODEL = f"{SKIM_PROVIDER}/{SKIM_MODEL}"
+MODEL_ARGS = pi_model_args(_PM, SKIM_MODEL, SKIM_PROVIDER)
 OPENING_WORDS = 25
 KINDS = {
     "approve": "approve or reject a change to how things work today",
@@ -61,7 +78,7 @@ def load_lint():
 
 def run_reader(prompt):
     out = subprocess.run(
-        ["pi", "-p", "--model", MODEL, "--thinking", "off", "--no-tools", "--no-extensions", "--no-skills",
+        ["pi", "-p", *MODEL_ARGS, "--thinking", "off", "--no-tools", "--no-extensions", "--no-skills",
          "--no-context-files", "--no-prompt-templates", "--no-session", prompt],
         capture_output=True, text=True, timeout=180,
     )

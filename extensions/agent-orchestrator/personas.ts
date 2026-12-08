@@ -151,6 +151,11 @@ export function personaModel(persona: string, config: ModelsConfig = loadModels(
 	return aliasModel(personaAlias(persona, config), config);
 }
 
+export function providerForModel(model: string | undefined, config: ModelsConfig = loadModels()): string | undefined {
+	if (!model) return undefined;
+	return Object.values(config.aliases).find((ref) => ref.model === model)?.provider;
+}
+
 export function leadTrialModels(config: ModelsConfig = loadModels()): ModelRef[] {
 	return (config.leadTrial ?? []).map((alias) => config.aliases[alias]!).filter(Boolean);
 }

@@ -263,7 +263,8 @@ FAIL     dropped before it reaches the final answer
 ```
 
 Each skeptic is a separate OS process launched with `--no-extensions --no-skills
---no-context-files --no-session` and no team identity. Three processes rather than one agent asking
+--no-context-files --no-session` and no team identity. The one extension it loads is the provider
+for its model when that provider is `claude-bridge` (the `pi-claude-bridge` package entry). Three processes rather than one agent asking
 itself three questions: in a single context the first judgement anchors the rest, so agreement
 would be momentum rather than evidence.
 
@@ -366,7 +367,8 @@ Each spawned agent gets a role guide injected into its system prompt (`skills/{o
 ## Slim mode
 
 `slim: true` (default) launches the teammate with `--no-extensions --no-skills --no-context-files`
-and loads only this extension, plus anything in `extensions`. Without it, a 10-agent team would
+and loads only this extension, plus anything in `extensions`, plus the `pi-claude-bridge` entry when
+the spawn's provider (or the settings default) is `claude-bridge`. Without it, a 10-agent team would
 copy your entire extension/skill/AGENTS.md context ten times. Set `slim: false` when a teammate
 genuinely needs your full environment.
 

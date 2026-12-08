@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnEnv } from "../_shared/spawn-env.ts";
-import { loadModels, type ModelRef, type ModelsConfig, personaModel } from "./personas.ts";
+import { loadModels, type ModelRef, type ModelsConfig, personaModel, providerForModel } from "./personas.ts";
 import type { Role, TaskContract } from "./state.ts";
 
 export const EXT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -338,7 +338,7 @@ export function resolveRuntime(options: {
 		if (!id) return undefined;
 		if (id === options.inherit?.model) return options.inherit?.provider;
 		const settings = readSettings();
-		return id === settings.defaultModel ? settings.defaultProvider : undefined;
+		return id === settings.defaultModel ? settings.defaultProvider : providerForModel(id);
 	};
 	const provider = options.model
 		? (options.provider ?? pinned(options.model))
@@ -430,6 +430,29 @@ export function settingsDirs(key: "skills" | "extensions"): string[] {
 	} catch {
 		return [];
 	}
+}
+
+export const BRIDGE_PROVIDER = "claude-bridge";
+const BRIDGE_PACKAGE = "pi-claude-bridge";
+
+export function bridgeExtensionEntry(): string | null {
+	const root = join(agentDir(), "npm", "node_modules", BRIDGE_PACKAGE);
+	try {
+		const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { pi?: { extensions?: unknown } };
+		const entry = stringList(pkg.pi?.extensions)?.[0];
+		if (!entry) return null;
+		const path = resolve(root, entry);
+		return existsSync(path) ? path : null;
+	} catch {
+		return null;
+	}
+}
+
+/** `-e` values a `--no-extensions` child needs so that `provider` (or the settings default) exists in it. */
+export function providerExtensionArgs(provider: string | undefined, loaded: string[] = []): string[] {
+	if ((provider ?? readSettings().defaultProvider) !== BRIDGE_PROVIDER) return [];
+	const entry = bridgeExtensionEntry();
+	return entry && !loaded.includes(entry) ? ["-e", entry] : [];
 }
 
 /** `name` -> path under the agent dir's extensions, a settings `extensions` directory or this extension's siblings, or an absolute path as-is. */
@@ -602,6 +625,7 @@ export function buildArgv(options: {
 		for (const name of options.extensions) {
 			for (const value of resolveExtensionArgs(name)) argv.push("-e", value);
 		}
+		argv.push(...providerExtensionArgs(options.provider, argv));
 	}
 	if (options.contextFiles) {
 		for (const path of contextExtensionPaths()) argv.push("-e", path);

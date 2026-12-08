@@ -5,11 +5,14 @@ beside it. A missing or invalid persona section falls back to the built-in table
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
 INHERIT = "inherit"
 GATEWAY = "vercel-ai-gateway"
+BRIDGE_PROVIDER = "claude-bridge"
+BRIDGE_PACKAGE = "pi-claude-bridge"
 FALLBACK = {
     "aliases": {
         "opus": {"model": "anthropic/claude-opus-5.5", "provider": GATEWAY},
@@ -135,6 +138,57 @@ def store_ids(base=None):
         models = entry.get("models") if isinstance(entry, dict) else None
         out[provider] = {m.get("id") for m in models or [] if isinstance(m, dict)}
     return out
+
+
+def bridge_entry(base=None):
+    root = os.path.join(base or agent_dir(), "npm", "node_modules", BRIDGE_PACKAGE)
+    try:
+        pkg = read_json(os.path.join(root, "package.json"))
+    except (OSError, ValueError):
+        return None
+    extensions = ((pkg.get("pi") or {}).get("extensions") or []) if isinstance(pkg, dict) else []
+    entry = next((e for e in extensions if isinstance(e, str) and e), None)
+    path = os.path.normpath(os.path.join(root, entry)) if entry else None
+    return path if path and os.path.exists(path) else None
+
+
+def provider_extension_args(provider, base=None):
+    """`-e` values a `pi --no-extensions` child needs so that `provider` exists in it."""
+    if provider != BRIDGE_PROVIDER:
+        return []
+    entry = bridge_entry(base)
+    return ["-e", entry] if entry else []
+
+
+def pi_model_args(model, provider, base=None):
+    return ["--provider", provider, "--model", model, *provider_extension_args(provider, base)]
+
+
+def listed_ids(provider, base=None):
+    """Ids `pi --list-models <provider>` prints with only the provider's extension loaded; None if pi cannot list them."""
+    ext = provider_extension_args(provider, base)
+    if not ext:
+        return None
+    env = dict(os.environ, PI_CODING_AGENT_DIR=base or agent_dir())
+    try:
+        out = subprocess.run(["pi", "--no-extensions", "--no-skills", "--no-context-files", *ext, "--list-models", provider],
+                             capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ids = {cols[1] for cols in (line.split() for line in out.stdout.splitlines()) if len(cols) > 1 and cols[0] == provider}
+    return ids or None
+
+
+def id_source(provider):
+    return f"pi --list-models {provider}" if provider == BRIDGE_PROVIDER else "models-store.json"
+
+
+def provider_ids(provider, base=None, _store=None):
+    """Known model ids for `provider`, or None when their source cannot be read."""
+    if provider == BRIDGE_PROVIDER:
+        return listed_ids(provider, base)
+    store = _store if _store is not None else store_ids(base)
+    return None if store is None else store.get(provider, set())
 
 
 def write_json_atomic(path, data):

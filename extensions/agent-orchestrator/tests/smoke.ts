@@ -783,6 +783,55 @@ await test("contextExtensions ride along with contextFiles, never with skeptics"
 	}
 });
 
+await test("a claude-bridge model loads the bridge extension in slim spawns and skeptics", async () => {
+	const { BRIDGE_PROVIDER, buildArgv, bridgeExtensionEntry } = await import("../config.ts");
+	const { runSkeptics } = await import("../verify.ts");
+	const agentDir = join(cwd, "bridge-agent-dir");
+	const pkgRoot = join(agentDir, "npm", "node_modules", "pi-claude-bridge");
+	mkdirSync(join(pkgRoot, "src"), { recursive: true });
+	writeFileSync(join(pkgRoot, "package.json"), JSON.stringify({ name: "pi-claude-bridge", pi: { extensions: ["./src/index.ts"] } }));
+	const entry = join(pkgRoot, "src", "index.ts");
+	writeFileSync(entry, "export default function () {}\n");
+
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	try {
+		assert.equal(bridgeExtensionEntry(), entry, "entry read from the package's pi.extensions");
+		const argvFor = (provider: string | undefined, slim: boolean, extensions: string[] = []): string[] =>
+			buildArgv({
+				team, agent: "bridge-worker", systemPrompt: "sp", kickoff: "go", provider, model: "claude-opus-5-5",
+				extensions, skills: [], cwd, slim, headless: true,
+			});
+		const entryCount = (argv: string[]): number => argv.filter((v, i) => v === entry && argv[i - 1] === "-e").length;
+		assert.equal(entryCount(argvFor(BRIDGE_PROVIDER, true)), 1, "slim bridge spawn gets -e <bridge entry>");
+		assert.equal(entryCount(argvFor(BRIDGE_PROVIDER, true, [entry])), 1, "not added twice when already in extensions");
+		assert.equal(entryCount(argvFor("vercel-ai-gateway", true)), 0, "gateway spawns stay bare");
+		assert.equal(entryCount(argvFor(BRIDGE_PROVIDER, false)), 0, "non-slim spawns load packages themselves");
+
+		const argvLog = join(cwd, "bridge-skeptic-argv.txt");
+		const stub = join(cwd, "bridge-skeptic-stub.sh");
+		writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argvLog}'\necho '{"verdict":"pass","reason":"ok"}'\n`);
+		chmodSync(stub, 0o755);
+		const skepticArgv = async (provider: string): Promise<string[]> => {
+			await runSkeptics({
+				finding: "x", cwd, env: { ...process.env } as Record<string, string>, bin: stub,
+				model: "m", provider, kinds: ["correct"], timeoutMs: 10_000,
+			});
+			return readFileSync(argvLog, "utf8").split("\n");
+		};
+		const bridged = await skepticArgv(BRIDGE_PROVIDER);
+		assert.equal(entryCount(bridged), 1, "bridge skeptic loads the bridge entry");
+		for (const flag of ["--no-extensions", "--no-skills", "--no-context-files", "--no-session"]) {
+			assert.ok(bridged.includes(flag), `bridge skeptic keeps ${flag}`);
+		}
+		assert.equal(bridged.filter((v) => v === "-e").length, 1, "the bridge is the only extension");
+		assert.equal(entryCount(await skepticArgv("vercel-ai-gateway")), 0, "gateway skeptic loads nothing");
+	} finally {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+	}
+});
+
 await test("team_await blocks until children settle, then reports outcomes", async () => {
 	// A headless manager dies when its turn ends, so this one blocking call is
 	// what keeps it alive to collect its workers (verified live: without it the

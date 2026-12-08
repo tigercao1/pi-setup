@@ -11,9 +11,9 @@ const CONFIG = {
   sessionsDir: path.join(HOME, ".pi/agent/sessions"),
   ledgerDir: path.join(HOME, ".pi/agent/daily-ledger"),
   outDir: path.join(HOME, "Documents/knowledge-base-remote/Daily"),
-  provider: process.env.PI_TODAY_PROVIDER || "vercel-ai-gateway",
-  digestModel: process.env.PI_TODAY_DIGEST_MODEL || "anthropic/claude-haiku-4.5",
-  rollupModel: process.env.PI_TODAY_ROLLUP_MODEL || "anthropic/claude-sonnet-5",
+  provider: process.env.PI_TODAY_PROVIDER || "claude-bridge",
+  digestModel: process.env.PI_TODAY_DIGEST_MODEL || "claude-haiku-4-5",
+  rollupModel: process.env.PI_TODAY_ROLLUP_MODEL || "claude-sonnet-5",
   concurrency: 6,
   chunkChars: 240_000,
   workName: "work",
@@ -376,12 +376,24 @@ function chunk(text, size) {
   return out;
 }
 
+function providerExtensionArgs(provider) {
+  if (provider !== "claude-bridge") return [];
+  const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(HOME, ".pi/agent");
+  const root = path.join(agentDir, "npm/node_modules/pi-claude-bridge");
+  try {
+    const entry = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).pi?.extensions?.[0];
+    const file = entry && path.resolve(root, entry);
+    if (file && fs.existsSync(file)) return ["-e", file];
+  } catch {}
+  throw new Error(`provider ${provider} needs pi-claude-bridge under ${root}; set PI_TODAY_PROVIDER to use another provider`);
+}
+
 function runPi({ model, system, prompt }) {
   return new Promise((resolve, reject) => {
     const args = [
       "-p", "--provider", CONFIG.provider, "--model", model, "--thinking", "off",
-      "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files",
-      "--no-prompt-templates", "--offline", "--system-prompt", system,
+      "--no-session", "--no-tools", "--no-extensions", ...providerExtensionArgs(CONFIG.provider), "--no-skills",
+      "--no-context-files", "--no-prompt-templates", "--offline", "--system-prompt", system,
     ];
     const child = spawn("pi", args, { stdio: ["pipe", "pipe", "pipe"] });
     let out = "";

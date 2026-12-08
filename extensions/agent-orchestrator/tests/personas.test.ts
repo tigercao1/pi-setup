@@ -21,7 +21,7 @@ assert.ok(homedir().startsWith(sandbox), "HOME must be the sandbox before config
 const { allProfiles, resolveRuntime } = await import("../config.ts");
 const personas = await import("../personas.ts");
 const { resetRouteKey, routeUnprofiled, setJevEvaluate } = await import("../route.ts");
-const { isTrialSpawn, readLeadTrial, TRIAL_MODELS } = await import("../trial.ts");
+const { isTrialSpawn, pickArm, readLeadTrial, TRIAL_MODELS } = await import("../trial.ts");
 const { modelLine } = await import("../tools.ts");
 
 const GW = "vercel-ai-gateway";
@@ -373,6 +373,38 @@ await test("settings leadTrial.models still wins", () => {
 	rmSync(modelsPath);
 	resetSettings();
 	assert.deepEqual(readLeadTrial().models, TRIAL_MODELS, "neither: the built-in arms");
+});
+
+await test("persona trial arms keep each alias's provider; built-in arms stay on the gateway", () => {
+	const BRIDGE = "claude-bridge";
+	writeModels({
+		...DESIGN,
+		aliases: { ...DESIGN.aliases, sonnet: { model: "claude-sonnet-5-5", provider: BRIDGE } },
+		leadTrial: ["sonnet", "gpt"],
+	});
+	writeSettings({ defaultProvider: BRIDGE, leadTrial: { enabled: true, until: "2099-01-01" } });
+	const trial = readLeadTrial();
+	const providers = new Map<string, string>();
+	for (let i = 0; i < 40; i++) {
+		const arm = pickArm(`team-${i}`, "mgr", trial);
+		providers.set(arm.model, arm.provider);
+	}
+	assert.equal(providers.get("claude-sonnet-5-5"), BRIDGE);
+	assert.equal(providers.get(GPT), GW);
+	rmSync(modelsPath);
+	const builtIn = readLeadTrial();
+	assert.deepEqual(builtIn.models, TRIAL_MODELS);
+	assert.equal(builtIn.provider, GW, "gateway ids never pair with a bridge default provider");
+	resetSettings();
+});
+
+await test("an explicit model with no provider takes its alias's provider from models.json", () => {
+	writeModels({ ...DESIGN, aliases: { ...DESIGN.aliases, haiku: { model: "claude-haiku-5-5", provider: "claude-bridge" } } });
+	assert.equal(personas.providerForModel("claude-haiku-5-5"), "claude-bridge");
+	assert.equal(personas.providerForModel("not-a-model"), undefined);
+	const rt = resolveRuntime({ role: "worker", model: "claude-haiku-5-5", slim: true });
+	assert.equal(rt.provider, "claude-bridge");
+	rmSync(modelsPath);
 });
 
 await test("manager and batch-orchestrator on inherit stay in the trial; a persona model takes them out", () => {

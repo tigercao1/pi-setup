@@ -2,7 +2,8 @@
 """pi-models: the persona -> alias -> model table in <agent-dir>/models.json.
 
   pi-models show
-  pi-models set-alias <alias> <model-id> [--provider P]   (checks models-store.json, then syncs)
+  pi-models set-alias <alias> <model-id> [--provider P]   (checks models-store.json, or pi --list-models for
+                                                           claude-bridge, then syncs)
   pi-models set-persona <persona> <alias|inherit>          (then syncs)
   pi-models sync     writes the lead persona's model into defaultModel/defaultProvider of
                      settings.json and settings.base.json, touching only those two keys
@@ -105,11 +106,11 @@ def cmd_set_alias(base, args):
     path, raw = read_models(base)
     current = raw["aliases"].get(args.alias) or {}
     provider = args.provider or current.get("provider") or pm.GATEWAY
-    ids = pm.store_ids(base)
+    ids = pm.provider_ids(provider, base)
     if ids is None:
-        die(f"cannot read {os.path.join(base, 'models-store.json')}, so {args.model} cannot be checked")
-    if args.model not in ids.get(provider, set()):
-        die(f"{args.model} is not a {provider} model in models-store.json")
+        die(f"cannot read {pm.id_source(provider)}, so {args.model} cannot be checked")
+    if args.model not in ids:
+        die(f"{args.model} is not a {provider} model in {pm.id_source(provider)}")
     raw["aliases"][args.alias] = {"model": args.model, "provider": provider}
     try:
         pm.validate(raw)
@@ -154,15 +155,23 @@ def check(base):
         fail(f"models.json: {problem}")
     else:
         ok(f"models.json parses: {len(config['aliases'])} aliases, {len(config['personas'])} personas")
-        ids = pm.store_ids(base)
-        if ids is None:
-            warn("models-store.json unreadable, alias ids not checked (start pi once to refresh it)")
-        else:
-            for alias, ref in config["aliases"].items():
-                if ref["model"] in ids.get(ref["provider"], set()):
-                    ok(f"alias {alias}: {ref['provider']} {ref['model']} is in models-store.json")
-                else:
-                    fail(f"alias {alias}: {ref['provider']} {ref['model']} is not in models-store.json")
+        store = pm.store_ids(base)
+        listed = {}
+        if store is None:
+            warn("models-store.json unreadable, gateway alias ids not checked (start pi once to refresh it)")
+        for alias, ref in config["aliases"].items():
+            provider, source = ref["provider"], pm.id_source(ref["provider"])
+            if provider != pm.BRIDGE_PROVIDER and store is None:
+                continue
+            if provider not in listed:
+                listed[provider] = pm.provider_ids(provider, base, store)
+            ids = listed[provider]
+            if ids is None:
+                fail(f"alias {alias}: {provider} lists no models ({source} failed; is {pm.BRIDGE_PACKAGE} installed?)")
+            elif ref["model"] in ids:
+                ok(f"alias {alias}: {provider} {ref['model']} is in {source}")
+            else:
+                fail(f"alias {alias}: {provider} {ref['model']} is not in {source}")
     lead = None if problem else lead_ref(config)
     if not problem and not lead:
         fail('persona "lead" does not name an alias')

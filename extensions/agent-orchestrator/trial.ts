@@ -13,6 +13,7 @@ export interface LeadTrialSettings {
 	until?: string;
 	models: string[];
 	provider: string;
+	providers?: Record<string, string>;
 }
 
 export interface TrialArm {
@@ -49,7 +50,12 @@ export function parseLeadTrial(raw: unknown, defaultProvider?: string, personaAr
 				? s.provider
 				: fromPersonas
 					? personaArms[0]!.provider
-					: (defaultProvider ?? TRIAL_PROVIDER),
+					: models.length > 0
+						? (defaultProvider ?? TRIAL_PROVIDER)
+						: TRIAL_PROVIDER,
+		...(fromPersonas && !(typeof s.provider === "string" && s.provider)
+			? { providers: Object.fromEntries(personaArms.map((arm) => [arm.model, arm.provider])) }
+			: {}),
 	};
 }
 
@@ -86,7 +92,7 @@ export const armLabel = (model: string): string => model.split("/").pop() ?? mod
 export function pickArm(team: string, agent: string, settings: LeadTrialSettings): TrialArm {
 	const digest = createHash("sha256").update(`${team}\u0000${agent}`).digest();
 	const model = settings.models[digest[0]! % settings.models.length]!;
-	return { arm: armLabel(model), model, provider: settings.provider, until: settings.until };
+	return { arm: armLabel(model), model, provider: settings.providers?.[model] ?? settings.provider, until: settings.until };
 }
 
 export function leadTrialArm(

@@ -3,7 +3,8 @@
  *
  *   INPUT    one finding — never the worker's chat, reasoning, or confidence
  *   CONTEXT  fresh and empty; each skeptic is a new process with no skills, no
- *            extensions, no context files, and no team identity
+ *            extensions beyond its model's provider, no context files, and no
+ *            team identity
  *   CHECKS   three skeptics in parallel, each asking a different question
  *   PASS     kept only if a majority (2 of 3) let it live
  *
@@ -19,7 +20,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { EXT_DIR } from "./config.ts";
+import { EXT_DIR, providerExtensionArgs } from "./config.ts";
 
 export type SkepticKind = "correct" | "current" | "source";
 
@@ -160,8 +161,10 @@ function runOne(options: {
 	if (options.provider) argv.push("--provider", options.provider);
 	if (options.model) argv.push("--model", options.model);
 	if (options.thinkingLevel) argv.push("--thinking", options.thinkingLevel);
-	// Fresh and empty: no skills, no extensions, no AGENTS.md, no team identity.
+	// Fresh and empty: no skills, no AGENTS.md, no team identity, and no
+	// extensions beyond the one that provides the model.
 	argv.push("--no-extensions", "--no-skills", "--no-context-files", "--no-session");
+	argv.push(...providerExtensionArgs(options.provider));
 	argv.push("-p", "--", options.prompt);
 
 	return new Promise((resolve) => {
